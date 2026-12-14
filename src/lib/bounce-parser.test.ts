@@ -104,6 +104,47 @@ const EMAIL_ID_CHANGED = `Dear Sender,
 My Email ID has changed. Please write to new.address@client.example instead of old.address@client.example.
 `;
 
+
+const sesBounce = ({ dsn, status }: { dsn: boolean; status: string }) =>
+  crlf(`From: MAILER-DAEMON@ap-south-1.amazonses.com
+To: news@sender.example
+Subject: Delivery Status Notification (Failure)
+Message-ID: <0109018c-1234@ap-south-1.amazonses.com>
+Content-Type: multipart/report; report-type=delivery-status; boundary="SES1"
+
+--SES1
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 7bit
+
+An error occurred while trying to deliver the mail to the following recipients:
+missing@client.example
+${
+    dsn
+      ? `
+--SES1
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; a27-12.smtp-out.ap-south-1.amazonses.com
+
+Final-Recipient: rfc822; missing@client.example
+Action: failed
+Status: ${status}
+Remote-MTA: dns; mx.client.example
+Diagnostic-Code: smtp; ${status.startsWith("4") ? "451" : "550"} ${status} Mailbox problem
+`
+      : ""
+  }
+--SES1
+Content-Type: message/rfc822
+
+From: BoilerTech <news@sender.example>
+To: missing@client.example
+Subject: Winter boiler checks
+
+Hello from sender.example.
+--SES1--
+`);
+
 describe("parseBounceMessage", () => {
   it("reads a Postfix DSN .eml (CRLF, multipart/report) as a hard bounce", () => {
     const result = parseBounceMessage(POSTFIX_DSN, OWN);
@@ -172,6 +213,34 @@ We could not reach Someone@Other.Example. Contact MAILER-DAEMON@other.example or
   it("excludes the organization's own sending domain and subdomains", () => {
     const text = "Final-Recipient: rfc822; news@sender.example\nAction: failed\n\nFinal-Recipient: rfc822; a@mail.sender.example\nAction: failed";
     expect(parseBounceMessage(text, OWN)).toEqual({ candidates: [], excluded: 2 });
+  });
+
+  it("reads an Amazon SES failure with Status 5.1.1 as a hard bounce", () => {
+    expect(parseBounceMessage(sesBounce({ dsn: true, status: "5.1.1" }), OWN).candidates).toEqual([
+      { email: "missing@client.example", kind: "hard_bounce" },
+    ]);
+  });
+
+  it("reads an Amazon SES failure without a delivery-status part as a hard bounce", () => {
+    expect(parseBounceMessage(sesBounce({ dsn: false, status: "" }), OWN).candidates).toEqual([
+      { email: "missing@client.example", kind: "hard_bounce" },
+    ]);
+  });
+
+  it("keeps an Amazon SES 4.x.x temporary failure as unknown", () => {
+    expect(parseBounceMessage(sesBounce({ dsn: true, status: "4.4.7" }), OWN).candidates).toEqual([
+      { email: "missing@client.example", kind: "unknown" },
+    ]);
+  });
+
+  it("does not trust the SES failure phrase without the SES MAILER-DAEMON sender", () => {
+    const pasted = "An error occurred while trying to deliver the mail to the following recipients:\nsomeone@client.example\n";
+    expect(parseBounceMessage(pasted, OWN).candidates).toEqual([{ email: "someone@client.example", kind: "unknown" }]);
+  });
+
+  it("treats a DSN with Action: failed but Status 4.x.x as unknown", () => {
+    const text = "Final-Recipient: rfc822; temp@client.example\nAction: failed\nStatus: 4.2.2\n";
+    expect(parseBounceMessage(text, OWN).candidates).toEqual([{ email: "temp@client.example", kind: "unknown" }]);
   });
 
   it("returns nothing for text without addresses", () => {

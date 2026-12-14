@@ -6,8 +6,10 @@
 //      every address in the message as "auto_reply" — not a bounce.
 //   2. Structured fields: DSN Final-/Original-Recipient, qmail/Postfix
 //      "<addr>:" lines, Exchange "Your message to addr couldn't be delivered",
-//      Gmail "wasn't delivered to addr". Permanent failures are "hard_bounce";
-//      delays and other DSN actions are "unknown".
+//      Gmail "wasn't delivered to addr", and Amazon SES's "An error occurred
+//      while trying to deliver the mail to the following recipients:" (trusted
+//      only from MAILER-DAEMON@*.amazonses.com). Permanent failures are
+//      "hard_bounce"; delays, 4.x.x statuses and other DSN actions are "unknown".
 //   3. Fallback: any address in the message body, as "unknown".
 // System senders and the organization's own sending domains are dropped.
 
@@ -63,6 +65,13 @@ const AUTO_REPLY_BODY =
 const DELAY_SIGNAL =
   /(delivery status notification \(delay\)|delayed mail|still being retried|will (continue|keep) trying|has not yet been delivered|delivery (is|has been) delayed|temporary (failure|problem))/i;
 
+// Amazon SES's own bounce message: sent from MAILER-DAEMON@<region>.amazonses.com,
+// the failed addresses follow this phrase up to the next blank line.
+const SES_SENDER = /mailer-daemon@(?:[\w-]+\.)*amazonses\.com/i;
+const SES_FAILURE_PHRASE = /an error occurred while trying to deliver the mail to the following recipients:\s*\n((?:[^\n]*\S[^\n]*\n?){1,50})/gi;
+// A temporary (4.x.x) enhanced status code in a Status: or Diagnostic-Code: line.
+const TEMPORARY_STATUS = /^(?:status:\s*4\.\d{1,3}\.\d{1,3}|diagnostic-code:.*\b4\.\d{1,3}\.\d{1,3}\b)/im;
+
 const MAX_DECODED_PART_BYTES = 2 * 1024 * 1024;
 
 export function parseBounceMessage(raw: string, exclusions: BounceExclusions): BounceMessageResult {
@@ -73,7 +82,12 @@ export function parseBounceMessage(raw: string, exclusions: BounceExclusions): B
   const isExcluded = buildExclusionCheck(exclusions);
 
   const autoReply = looksLikeAutoReply(subject, headers, searchable);
-  const structured = autoReply ? [] : extractStructured(searchable, DELAY_SIGNAL.test(`${subject}\n${searchable}`));
+  const structured = autoReply
+    ? []
+    : extractStructured(searchable, {
+        delayed: DELAY_SIGNAL.test(`${subject}\n${searchable}`),
+        fromSes: SES_SENDER.test(headers.get("from") ?? ""),
+      });
   const found: BounceCandidate[] =
     structured.length > 0
       ? structured
@@ -148,8 +162,14 @@ function looksLikeAutoReply(subject: string, headers: Map<string, string>, body:
   return AUTO_REPLY_BODY.test(body);
 }
 
-function extractStructured(text: string, delayed: boolean): BounceCandidate[] {
+function extractStructured(text: string, { delayed, fromSes }: { delayed: boolean; fromSes: boolean }): BounceCandidate[] {
   const results: BounceCandidate[] = [...extractDsnRecipients(text)];
+  // SES's failure text: a hard bounce only when it really came from SES and
+  // nothing in the message reports a temporary (4.x.x) status.
+  const sesKind: BounceKind = fromSes && !TEMPORARY_STATUS.test(text) ? "hard_bounce" : "unknown";
+  for (const match of text.matchAll(SES_FAILURE_PHRASE)) {
+    for (const email of match[1].match(EMAIL_PATTERN) ?? []) results.push({ email, kind: sesKind });
+  }
   const permanent: BounceKind = delayed ? "unknown" : "hard_bounce";
   const patterns = [
     // qmail "<addr>:" and Postfix "<addr>: host ... said:" lines.
@@ -171,7 +191,8 @@ function extractStructured(text: string, delayed: boolean): BounceCandidate[] {
 }
 
 // One DSN per-recipient block per paragraph: Final-/Original-Recipient plus
-// Action and Status decide whether the failure is permanent.
+// Action and Status decide whether the failure is permanent. A 4.x.x status
+// is temporary even when Action says failed.
 function extractDsnRecipients(text: string): BounceCandidate[] {
   const results: BounceCandidate[] = [];
   for (const block of text.split(/\n\s*\n/)) {
@@ -179,7 +200,7 @@ function extractDsnRecipients(text: string): BounceCandidate[] {
     if (recipients.length === 0) continue;
     const action = /^action:\s*(\w+)/im.exec(block)?.[1]?.toLowerCase();
     const status = /^status:\s*(\d)/im.exec(block)?.[1];
-    const failed = action === "failed" || status === "5" || (!action && !status);
+    const failed = status !== "4" && (action === "failed" || status === "5" || (!action && !status));
     for (const match of recipients) results.push({ email: match[1], kind: failed ? "hard_bounce" : "unknown" });
   }
   return results;
