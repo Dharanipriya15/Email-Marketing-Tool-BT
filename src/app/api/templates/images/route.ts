@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { isSameOrigin } from "@/lib/same-origin";
 import { MAX_TEMPLATE_IMAGE_BYTES, TEMPLATE_IMAGE_SIZE_ERROR } from "@/lib/template-images";
 import {
   TemplateImageValidationError,
@@ -22,19 +23,6 @@ function reply(result: ActionResult<TemplateImageSummary>, status: number) {
 
 function fail(error: string, status: number) {
   return reply({ success: false, error }, status);
-}
-
-// Session cookies are SameSite=Lax, which already blocks cross-site POSTs;
-// this is defense in depth against CSRF from another origin.
-function isSameOrigin(request: NextRequest): boolean {
-  const origin = request.headers.get("origin");
-  if (!origin) return true;
-  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-  try {
-    return new URL(origin).host === host;
-  } catch {
-    return false;
-  }
 }
 
 export async function POST(request: NextRequest) {

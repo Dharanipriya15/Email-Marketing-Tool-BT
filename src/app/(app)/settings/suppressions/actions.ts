@@ -2,7 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth";
-import { MAX_SUPPRESSION_IMPORT, normalizeSuppressionEmails, suppressionEmailSchema } from "@/schemas/suppression";
+import {
+  MAX_SUPPRESSION_IMPORT,
+  bounceSelectionSchema,
+  normalizeSuppressionEmails,
+  suppressionEmailSchema,
+} from "@/schemas/suppression";
+import { addBouncedSuppressions } from "@/services/bounce-import-service";
 import * as suppressionService from "@/services/suppression-service";
 import type { ActionResult } from "@/types/action";
 
@@ -54,6 +60,25 @@ export async function importSuppressionsAction(
     return { success: true, data: { ...result, invalid: invalid.length } };
   } catch (err) {
     console.error("Failed to import suppressions:", err);
+    return { success: false, error: GENERIC_ERROR };
+  }
+}
+
+// Saves addresses the admin ticked in the bounce-import preview. The
+// organization always comes from the session, never from the client.
+export async function addBouncedSuppressionsAction(
+  emails: string[]
+): Promise<ActionResult<{ added: number; skippedDuplicates: number; excluded: number }>> {
+  const { user, error } = await requireAdmin();
+  if (!user) return { success: false, error };
+  const parsed = bounceSelectionSchema.safeParse(emails);
+  if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Some addresses are not valid." };
+  try {
+    const result = await addBouncedSuppressions(user.organizationId, parsed.data);
+    revalidatePath("/settings/suppressions");
+    return { success: true, data: result };
+  } catch (err) {
+    console.error("Failed to add bounced suppressions:", err);
     return { success: false, error: GENERIC_ERROR };
   }
 }

@@ -30,3 +30,14 @@ export function pickEmailColumn(headers: string[], rows: Record<string, string>[
   const first = rows[0] ?? {};
   return headers.find((h) => (first[h] ?? "").includes("@")) ?? null;
 }
+
+// Bounce import (.eml upload / pasted text). Shared by client and server.
+export const MAX_BOUNCE_FILES = 500;
+export const MAX_BOUNCE_TOTAL_BYTES = 10 * 1024 * 1024;
+export const MAX_BOUNCE_ADDRESSES = 5_000;
+export const BOUNCE_FILE_EXTENSION = ".eml";
+
+export const bounceSelectionSchema = z
+  .array(suppressionEmailSchema)
+  .min(1, "Select at least one address.")
+  .max(MAX_BOUNCE_ADDRESSES, `Add up to ${MAX_BOUNCE_ADDRESSES.toLocaleString()} addresses at a time.`);

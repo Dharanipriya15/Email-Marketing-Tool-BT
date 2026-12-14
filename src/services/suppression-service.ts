@@ -48,16 +48,33 @@ export async function addManualSuppression(organizationId: string, email: string
 }
 
 // Chunked + idempotent via @@unique([organizationId, email]).
-export async function importSuppressions(organizationId: string, emails: string[]): Promise<{ added: number; alreadySuppressed: number }> {
+export async function importSuppressions(
+  organizationId: string,
+  emails: string[],
+  { reason = "MANUAL", source = "csv-import" }: { reason?: SuppressionReason; source?: string } = {}
+): Promise<{ added: number; alreadySuppressed: number }> {
   let added = 0;
   for (const chunk of chunked(emails, 1000)) {
     const result = await prisma.suppression.createMany({
-      data: chunk.map((email) => ({ organizationId, email: email.toLowerCase(), reason: "MANUAL" as const, source: "csv-import" })),
+      data: chunk.map((email) => ({ organizationId, email: email.toLowerCase(), reason, source })),
       skipDuplicates: true,
     });
     added += result.count;
   }
   return { added, alreadySuppressed: emails.length - added };
+}
+
+// Which of these (lowercase) addresses are already suppressed in the org.
+export async function findSuppressedEmails(organizationId: string, emails: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (const chunk of chunked(emails, 1000)) {
+    const rows = await prisma.suppression.findMany({
+      where: { organizationId, email: { in: chunk } },
+      select: { email: true },
+    });
+    for (const row of rows) found.add(row.email);
+  }
+  return found;
 }
 
 // Org-scoped delete. Note: an address that also has an Unsubscribe record

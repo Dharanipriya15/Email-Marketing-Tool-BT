@@ -6,6 +6,7 @@ import { SimplePager } from "@/components/shared/simple-pager";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { BounceImport } from "@/components/suppressions/bounce-import";
 import { AddSuppressionForm, ImportSuppressionsButton, RemoveSuppressionButton } from "@/components/suppressions/suppression-controls";
 import { listSuppressions } from "@/services/suppression-service";
 
@@ -34,6 +35,7 @@ export default async function SuppressionsPage({ searchParams }: PageProps) {
         description="These addresses never receive campaign email. Bounces and complaints are added automatically."
         actions={<ImportSuppressionsButton />}
       />
+      <BounceImport />
       <div className="flex flex-wrap items-end justify-between gap-4">
         <form method="get" className="flex items-center gap-2">
           <Input name="q" defaultValue={q} placeholder="Search email" className="w-64" aria-label="Search email" />

@@ -5,7 +5,13 @@ const prismaMock = vi.hoisted(() => ({
 }));
 vi.mock("@/db/client", () => ({ prisma: prismaMock }));
 
-import { addManualSuppression, importSuppressions, listSuppressions, removeSuppression } from "@/services/suppression-service";
+import {
+  addManualSuppression,
+  findSuppressedEmails,
+  importSuppressions,
+  listSuppressions,
+  removeSuppression,
+} from "@/services/suppression-service";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -29,6 +35,20 @@ describe("suppression-service", () => {
       data: [{ organizationId: "org", email: "a@x.com", reason: "MANUAL", source: "manual" }],
       skipDuplicates: true,
     });
+  });
+
+  it("imports with a given reason and source (bounce import)", async () => {
+    prismaMock.suppression.createMany.mockResolvedValue({ count: 1 });
+    await importSuppressions("org", ["A@x.com"], { reason: "BOUNCED", source: "bounce-import" });
+    expect(prismaMock.suppression.createMany.mock.calls[0][0].data).toEqual([
+      { organizationId: "org", email: "a@x.com", reason: "BOUNCED", source: "bounce-import" },
+    ]);
+  });
+
+  it("finds already-suppressed addresses scoped to the org", async () => {
+    prismaMock.suppression.findMany.mockResolvedValue([{ email: "a@x.com" }]);
+    expect(await findSuppressedEmails("org", ["a@x.com", "b@x.com"])).toEqual(new Set(["a@x.com"]));
+    expect(prismaMock.suppression.findMany.mock.calls[0][0].where).toEqual({ organizationId: "org", email: { in: ["a@x.com", "b@x.com"] } });
   });
 
   it("imports in chunks of 1000 and reports duplicates", async () => {
